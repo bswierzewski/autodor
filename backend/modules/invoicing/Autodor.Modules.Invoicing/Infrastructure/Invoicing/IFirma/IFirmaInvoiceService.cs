@@ -9,6 +9,14 @@ public class IFirmaInvoiceService(IIFirmaHttpClient httpClient) : IInvoiceServic
 {
     public async Task CreateInvoiceAsync(Invoice invoice, CancellationToken cancellationToken = default)
     {
+        if (invoice.AdvanceInvoiceNumber is not null)
+        {
+            throw new ValidationException(new Dictionary<string, string[]>
+            {
+                ["advanceInvoiceNumber"] = ["Faktury końcowe są obsługiwane tylko dla InFakt."]
+            });
+        }
+
         var iFirmaInvoice = invoice.ToIFirmaInvoice();
         var result = await httpClient.CreateInvoiceAsync(iFirmaInvoice, cancellationToken);
 

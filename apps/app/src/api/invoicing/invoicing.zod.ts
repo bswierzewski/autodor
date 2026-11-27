@@ -46,4 +46,5 @@ export const CreateManualInvoiceBody = zod.object({
 			]),
 		}),
 	),
+	advanceInvoiceNumber: zod.string().nullish(),
 });

@@ -2,6 +2,7 @@ using DomainContractor = Autodor.Modules.Invoicing.Domain.ValueObjects.Contracto
 using DomainInvoice = Autodor.Modules.Invoicing.Domain.Aggregates.Invoice;
 using DomainInvoiceItem = Autodor.Modules.Invoicing.Domain.ValueObjects.InvoiceItem;
 using InFaktClient = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Requests.Client;
+using InFaktFinalInvoice = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Requests.FinalInvoice;
 using InFaktInvoice = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Requests.Invoice;
 using InFaktInvoiceItem = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Requests.InvoiceItem;
 
@@ -23,6 +24,31 @@ public static class MappingExtensions
             Currency = "PLN",
             ClientTaxCode = invoice.Contractor.NIP,
             Services = [.. invoice.Items.Select(item => item.ToInFaktInvoiceItem())]
+        };
+    }
+
+    public static InFaktFinalInvoice ToInFaktFinalInvoice(
+        this DomainInvoice invoice,
+        int clientId,
+        int previousAdvanceId,
+        int advanceItemId)
+    {
+        List<InFaktInvoiceItem> items = [.. invoice.Items.Select(item => item.ToInFaktInvoiceItem())];
+
+        // A single link to an advance invoice item makes InFakt keep the whole list of sent items
+        items[0].RelatedId = advanceItemId;
+
+        return new InFaktFinalInvoice
+        {
+            Number = invoice.Number?.ToString(),
+            ClientId = clientId,
+            PreviousAdvanceId = previousAdvanceId,
+            InvoiceDate = invoice.IssueDate.ToString("yyyy-MM-dd"),
+            SaleDate = invoice.SaleDate.ToString("yyyy-MM-dd"),
+            PaymentDate = invoice.PaymentDue.ToString("yyyy-MM-dd"),
+            PaymentMethod = invoice.PaymentMethod,
+            Notes = string.IsNullOrEmpty(invoice.Notes) ? null : invoice.Notes,
+            Services = items
         };
     }
 

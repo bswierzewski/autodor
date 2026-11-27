@@ -2,9 +2,9 @@ using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client;
 using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Filters;
 using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Requests;
 using Autodor.Tests.Integration.Shared;
-using BuildingBlocks.Core.Exceptions;
 using BuildingBlocks.Tests.Integration.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
+using InvoiceProcessingResponse = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Responses.InvoiceProcessingResponse;
 
 namespace Autodor.Tests.Integration.Invoicing.Clients;
 
@@ -56,6 +56,7 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
             FirstName = "GetTest",
             LastName = "User",
             BusinessActivityKind = "private_person",
+            City = "Warsaw",
             Email = $"get-test-{Guid.NewGuid()}@example.com"
         };
 
@@ -113,6 +114,7 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
             FirstName = "UpdateTest",
             LastName = "User",
             BusinessActivityKind = "private_person",
+            City = "Warsaw",
             Email = $"update-test-{Guid.NewGuid()}@example.com"
         };
 
@@ -128,6 +130,7 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
             FirstName = "UpdatedTest",
             LastName = "UpdatedUser",
             BusinessActivityKind = "private_person",
+            City = "Warsaw",
             Email = createdClientResult.Email
         };
 
@@ -142,7 +145,7 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
     }
 
     [Fact(Skip = "Manual test - requires real InFakt API connection and valid credentials")]
-    public async Task CreateInvoiceAsync_WithValidInvoice_ShouldEnqueueInvoiceCreation()
+    public async Task CreateInvoiceAsync_WithValidInvoice_ShouldCreateInvoice()
     {
         // Arrange
         var invoice = new Invoice
@@ -170,13 +173,11 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
         // Act
         await using var scope = Host.Services.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<IInFaktHttpClient>();
-        var result = await client.CreateInvoiceAsync(new(invoice));
+        var result = await CreateInvoiceAndWaitAsync(client, invoice);
 
         // Assert
-        result.Should().NotBeNull();
-        result.TaskReferenceNumber.Should().NotBeNullOrWhiteSpace();
-        result.ProcessingCode.Should().Be(100);
-        result.ProcessingDescription.Should().NotBeNullOrWhiteSpace();
+        result.ProcessingCode.Should().Be(201);
+        result.InvoiceUuid.Should().NotBeNullOrWhiteSpace();
     }
 
     [Fact(Skip = "Manual test - requires real InFakt API connection and valid credentials")]
@@ -190,7 +191,7 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
             Kind = "vats", // Invalid value
             PaymentMethod = "transfera", // Invalid value
             ClientTaxCode = "117622455622", // Invalid NIP
-            InvoiceDate = DateTime.Now.ToString("yyyy-dd-MM"), // Invalid format
+            InvoiceDate = DateTime.Now.ToString("yyyy-MM-dd"),
             SaleDate = DateTime.Now.ToString("yyyy-MM-dd"),
             Services =
             [
@@ -208,10 +209,11 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
         // Act
         await using var scope = Host.Services.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<IInFaktHttpClient>();
-        var action = () => client.CreateInvoiceAsync(new(invoice));
+        var result = await CreateInvoiceAndWaitAsync(client, invoice);
 
-        // Assert
-        await action.Should().ThrowAsync<ValidationException>();
+        // Assert - InFakt accepts the task and reports validation errors in its status
+        result.ProcessingCode.Should().Be(422);
+        result.InvoiceErrors.Should().ContainKey("client_tax_code");
     }
 
     [Fact(Skip = "Manual test - requires real InFakt API connection and valid credentials")]
@@ -233,10 +235,25 @@ public class InFaktHttpClientTests(AutodorDatabaseFixture databaseFixture, HostF
         // Act
         await using var scope = Host.Services.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<IInFaktHttpClient>();
-        var action = () => client.CreateInvoiceAsync(new(invoice));
+        var result = await CreateInvoiceAndWaitAsync(client, invoice);
 
-        // Assert
-        var exception = await action.Should().ThrowAsync<ValidationException>();
-        exception.Which.Errors.Should().ContainKey("services");
+        // Assert - InFakt accepts the task and reports validation errors in its status
+        result.ProcessingCode.Should().Be(422);
+        result.InvoiceErrors.Should().ContainKey("services");
+    }
+
+    private static async Task<InvoiceProcessingResponse> CreateInvoiceAndWaitAsync(IInFaktHttpClient client, Invoice invoice)
+    {
+        var result = await client.CreateInvoiceAsync(new(invoice));
+        var taskReferenceNumber = result.TaskReferenceNumber!;
+
+        // 100, 120 and 140 mean that the task is still being processed
+        for (var check = 0; check < 30 && result.ProcessingCode is 100 or 120 or 140; check++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            result = await client.GetInvoiceProcessingStatusAsync(taskReferenceNumber);
+        }
+
+        return result;
     }
 }

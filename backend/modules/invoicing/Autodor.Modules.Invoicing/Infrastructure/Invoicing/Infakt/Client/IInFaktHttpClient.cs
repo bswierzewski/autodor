@@ -27,6 +27,24 @@ public interface IInFaktHttpClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Searches for advance invoices with the given number issued to the given NIP.
+    /// </summary>
+    [Get("/advance_invoices.json")]
+    Task<AdvanceInvoices> FindAdvanceInvoicesAsync(
+        [AliasAs("q[number_eq]")] string number,
+        [AliasAs("q[client_tax_code_eq]")] string clientTaxCode,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Enqueues asynchronous creation of a final invoice. Its status is read with
+    /// <see cref="GetInvoiceProcessingStatusAsync"/>.
+    /// </summary>
+    [Post("/async/final_invoices.json")]
+    Task<InvoiceProcessingResponse> CreateFinalInvoiceAsync(
+        [Body] FinalInvoiceRoot invoice,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Creates a client in InFakt.
     /// </summary>
     [Post("/clients.json")]

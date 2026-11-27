@@ -53,6 +53,9 @@ public static class CreateManualInvoiceHandler
             contractor,
             invoiceItems);
 
+        if (!string.IsNullOrWhiteSpace(command.AdvanceInvoiceNumber))
+            invoice = invoice with { AdvanceInvoiceNumber = command.AdvanceInvoiceNumber.Trim() };
+
         await invoiceService.CreateInvoiceAsync(invoice, ct);
 
         logger.LogInformation("Successfully created manual invoice for contractor {ContractorNIP}", command.ContractorNIP);

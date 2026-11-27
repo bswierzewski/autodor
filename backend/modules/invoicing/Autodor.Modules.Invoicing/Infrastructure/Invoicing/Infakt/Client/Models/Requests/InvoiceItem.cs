@@ -8,6 +8,13 @@ namespace Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Model
 public class InvoiceItem
 {
     /// <summary>
+    /// Identifier of the advance invoice item continued by this item. Used only by final invoices.
+    /// </summary>
+    [JsonPropertyName("related_id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RelatedId { get; set; }
+
+    /// <summary>
     /// Name of the item/service.
     /// Required.
     /// </summary>

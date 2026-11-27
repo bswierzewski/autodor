@@ -5,6 +5,12 @@ namespace Autodor.Modules.Invoicing.Domain.Aggregates;
 public record Invoice
 {
     public int? Number { get; init; }
+
+    /// <summary>
+    /// Number of the last advance invoice settled by this invoice. When set, a final invoice is issued.
+    /// </summary>
+    public string? AdvanceInvoiceNumber { get; init; }
+
     public required DateOnly IssueDate { get; init; }
     public required DateOnly SaleDate { get; init; }
     public DateOnly PaymentDue { get; init; }

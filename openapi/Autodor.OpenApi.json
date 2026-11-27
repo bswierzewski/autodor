@@ -1144,6 +1144,12 @@
             "items": {
               "$ref": "#/components/schemas/ManualInvoiceItem"
             }
+          },
+          "advanceInvoiceNumber": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

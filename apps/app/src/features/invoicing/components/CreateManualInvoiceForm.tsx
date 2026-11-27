@@ -31,6 +31,7 @@ export function CreateManualInvoiceForm({ items, onSuccess, onCancel }: CreateMa
 			errorMessages={errorMessages}
 			isPending={createInvoiceMutation.isPending}
 			onCancel={onCancel}
+			showAdvanceInvoiceNumber
 			onSubmit={async (details) => {
 				await createInvoiceMutation.mutateAsync({
 					data: {

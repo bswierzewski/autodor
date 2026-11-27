@@ -13,6 +13,7 @@ const invoiceDetailsFormSchema = zod.object({
 	issueDate: zod.date(),
 	saleDate: zod.date(),
 	contractorNIP: zod.string().trim().min(1, "NIP kontrahenta jest wymagany"),
+	advanceInvoiceNumber: zod.string(),
 });
 
 export type InvoiceDetails = {
@@ -20,6 +21,7 @@ export type InvoiceDetails = {
 	issueDate: string;
 	saleDate: string;
 	contractorNIP: string;
+	advanceInvoiceNumber?: string | null;
 };
 
 type InvoiceDetailsFormProps = {
@@ -29,6 +31,7 @@ type InvoiceDetailsFormProps = {
 	isPending?: boolean;
 	onCancel: () => void;
 	onSubmit: (details: InvoiceDetails) => Promise<void> | void;
+	showAdvanceInvoiceNumber?: boolean;
 };
 
 export function InvoiceDetailsForm({
@@ -38,6 +41,7 @@ export function InvoiceDetailsForm({
 	isPending = false,
 	onCancel,
 	onSubmit,
+	showAdvanceInvoiceNumber = false,
 }: InvoiceDetailsFormProps) {
 	const today = dayjs().startOf("day").toDate();
 	const form = useForm({
@@ -46,6 +50,7 @@ export function InvoiceDetailsForm({
 			issueDate: today,
 			saleDate: today,
 			contractorNIP: defaultContractorNIP,
+			advanceInvoiceNumber: "",
 		},
 		validators: { onSubmit: invoiceDetailsFormSchema },
 		onSubmit: async ({ value }) => {
@@ -55,6 +60,7 @@ export function InvoiceDetailsForm({
 				issueDate: dayjs(value.issueDate).format("YYYY-MM-DD"),
 				saleDate: dayjs(value.saleDate).format("YYYY-MM-DD"),
 				contractorNIP: value.contractorNIP.trim(),
+				...(showAdvanceInvoiceNumber && { advanceInvoiceNumber: value.advanceInvoiceNumber.trim() || null }),
 			});
 		},
 	});
@@ -161,6 +167,29 @@ export function InvoiceDetailsForm({
 							);
 						}}
 					</form.Field>
+
+					{showAdvanceInvoiceNumber ? (
+						<form.Field name="advanceInvoiceNumber">
+							{(field) => (
+								<Field>
+									<FieldLabel htmlFor={field.name}>Numer faktury zaliczkowej</FieldLabel>
+									<Input
+										disabled={isPending || isSubmitting}
+										id={field.name}
+										name={field.name}
+										onBlur={field.handleBlur}
+										onChange={(event) => field.handleChange(event.target.value)}
+										placeholder="np. 1/ZAL/11/2026"
+										value={field.state.value}
+									/>
+									<p className="text-sm text-muted-foreground">
+										Pozostaw puste dla zwykłej faktury. Po podaniu numeru powstanie faktura końcowa; przy kilku
+										zaliczkach podaj numer ostatniej.
+									</p>
+								</Field>
+							)}
+						</form.Field>
+					) : null}
 				</FieldGroup>
 
 				<footer className="mt-auto grid gap-3 border-t border-border/60 pt-5 sm:grid-cols-2">

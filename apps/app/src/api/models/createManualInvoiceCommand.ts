@@ -16,4 +16,6 @@ export interface CreateManualInvoiceCommand {
 	issueDate: string;
 	contractorNIP: string;
 	items: ManualInvoiceItem[];
+	/** @nullable */
+	advanceInvoiceNumber?: string | null;
 }

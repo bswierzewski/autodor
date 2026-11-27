@@ -5,7 +5,8 @@ public record CreateManualInvoiceCommand(
     DateOnly SaleDate,
     DateOnly IssueDate,
     string ContractorNIP,
-    IReadOnlyList<ManualInvoiceItem> Items
+    IReadOnlyList<ManualInvoiceItem> Items,
+    string? AdvanceInvoiceNumber = null
 );
 
 public record ManualInvoiceItem(

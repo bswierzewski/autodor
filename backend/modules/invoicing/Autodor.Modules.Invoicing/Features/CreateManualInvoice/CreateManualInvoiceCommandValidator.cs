@@ -11,6 +11,10 @@ public sealed class CreateManualInvoiceCommandValidator : AbstractValidator<Crea
             .When(x => x.InvoiceNumber.HasValue)
             .WithMessage("Numer faktury musi być większy od zera.");
 
+        RuleFor(x => x.AdvanceInvoiceNumber)
+            .MaximumLength(50)
+            .WithMessage("Numer faktury zaliczkowej może mieć maksymalnie 50 znaków.");
+
         RuleFor(x => x.ContractorNIP)
             .NotEmpty().WithMessage("NIP kontrahenta jest wymagany.")
             .Length(10).WithMessage("NIP musi zawierać dokładnie 10 cyfr.")

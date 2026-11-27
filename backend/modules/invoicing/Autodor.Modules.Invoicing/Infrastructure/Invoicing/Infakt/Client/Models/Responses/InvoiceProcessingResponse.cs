@@ -20,5 +20,6 @@ public class InvoiceProcessingResponse
     public string? InvoiceUuid { get; set; }
 
     [JsonPropertyName("invoice_errors")]
+    [JsonConverter(typeof(InvoiceErrorsJsonConverter))]
     public Dictionary<string, string[]>? InvoiceErrors { get; set; }
 }

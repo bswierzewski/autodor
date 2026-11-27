@@ -3,6 +3,7 @@ using Autodor.Modules.Invoicing.Domain.ValueObjects;
 using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client;
 using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Filters;
 using Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Extensions;
+using BuildingBlocks.Core.Exceptions;
 using InFaktClient = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Responses.Client;
 using InvoiceProcessingResponse = Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt.Client.Models.Responses.InvoiceProcessingResponse;
 
@@ -10,11 +11,11 @@ namespace Autodor.Modules.Invoicing.Infrastructure.Invoicing.Infakt;
 
 public class InFaktInvoiceService(IInFaktHttpClient httpClient) : IInvoiceService
 {
-    // InFakt API finall status codes for invoice processing
+    // InFakt API final status codes for invoice processing
     private const int InvoiceCreatedCode = 201;
     private const int InvoiceCreationFailedCode = 422;
 
-    // Infakt API processing codes for invoice processing (pending)
+    // InFakt API processing codes for invoice processing (pending)
     private const int ProcessingQueuedCode = 100;
     private const int ProcessingWaitingCode = 120;
     private const int ProcessingInProgressCode = 140;
@@ -25,38 +26,38 @@ public class InFaktInvoiceService(IInFaktHttpClient httpClient) : IInvoiceServic
     public async Task CreateInvoiceAsync(Invoice invoice, CancellationToken cancellationToken = default)
     {
         // Upsert client (ensure it exists in InFakt system and is up to date)
-        await UpsertClientAsync(invoice.Contractor, cancellationToken);
+        var clientId = await UpsertClientAsync(invoice.Contractor, cancellationToken);
 
-        // Create invoice (InFakt will automatically link to client by NIP)
-        await CreateInvoiceInternalAsync(invoice, cancellationToken);
+        if (invoice.AdvanceInvoiceNumber is { } advanceInvoiceNumber)
+            await CreateFinalInvoiceAsync(invoice, advanceInvoiceNumber, clientId, cancellationToken);
+        else
+            await CreateRegularInvoiceAsync(invoice, cancellationToken);
     }
 
-    private async Task UpsertClientAsync(Contractor contractor, CancellationToken cancellationToken)
+    private async Task<int> UpsertClientAsync(Contractor contractor, CancellationToken cancellationToken)
     {
         var searchQuery = new ClientSearchQuery
         {
             Filter = new ClientSearchFilter { NipEq = contractor.NIP }
         };
 
-        var clientsResult = await httpClient.GetClientsAsync(searchQuery, cancellationToken);
+        var clients = await httpClient.GetClientsAsync(searchQuery, cancellationToken);
+        var existingClient = clients.Entities.FirstOrDefault(client => client.Id.HasValue);
 
-        var existingClient = clientsResult.Entities.FirstOrDefault(c => c.Id.HasValue);
-
-        if (existingClient is not null)
+        if (existingClient is null)
         {
-            // Client exists - update if needed
-            if (RequiresUpdate(existingClient, contractor))
-            {
-                var updatedClient = contractor.ToInFaktClient();
-                await httpClient.UpdateClientAsync(existingClient.Id!.Value, new(updatedClient), cancellationToken);
-            }
+            var createdClient = await httpClient.CreateClientAsync(new(contractor.ToInFaktClient()), cancellationToken);
 
-            return;
+            return createdClient.Id
+                ?? throw new InvalidOperationException("InFakt nie zwrócił identyfikatora utworzonego klienta.");
         }
 
-        // Client doesn't exist - create new one
-        var newClient = contractor.ToInFaktClient();
-        await httpClient.CreateClientAsync(new(newClient), cancellationToken);
+        var clientId = existingClient.Id!.Value;
+
+        if (RequiresUpdate(existingClient, contractor))
+            await httpClient.UpdateClientAsync(clientId, new(contractor.ToInFaktClient()), cancellationToken);
+
+        return clientId;
     }
 
     private static bool RequiresUpdate(
@@ -71,28 +72,77 @@ public class InFaktInvoiceService(IInFaktHttpClient httpClient) : IInvoiceServic
             || !string.Equals(existingClient.Email, contractor.Email, StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task CreateInvoiceInternalAsync(Invoice invoice, CancellationToken cancellationToken)
+    private async Task CreateRegularInvoiceAsync(Invoice invoice, CancellationToken cancellationToken)
     {
-        var processingResponse = await httpClient.CreateInvoiceAsync(
-            new(invoice.ToInFaktInvoice()),
+        // InFakt links the invoice to the client by NIP
+        var response = await httpClient.CreateInvoiceAsync(new(invoice.ToInFaktInvoice()), cancellationToken);
+
+        await EnsureCreatedAsync(
+            response,
+            reason => new InvalidOperationException($"InFakt odrzucił fakturę. Powód: {reason}"),
+            cancellationToken);
+    }
+
+    private async Task CreateFinalInvoiceAsync(
+        Invoice invoice,
+        string advanceInvoiceNumber,
+        int clientId,
+        CancellationToken cancellationToken)
+    {
+        // InFakt does not verify that the advance belongs to the client, so search by NIP as well
+        var advances = await httpClient.FindAdvanceInvoicesAsync(
+            advanceInvoiceNumber,
+            invoice.Contractor.NIP,
             cancellationToken);
 
-        if (IsPending(processingResponse.ProcessingCode))
+        var advance = advances.Entities.FirstOrDefault()
+            ?? throw FinalInvoiceError(
+                $"Nie znaleziono w InFakt faktury zaliczkowej {advanceInvoiceNumber} dla NIP {invoice.Contractor.NIP}.");
+
+        var finalInvoice = invoice.ToInFaktFinalInvoice(clientId, advance.Id, advance.Services[0].Id);
+        var response = await httpClient.CreateFinalInvoiceAsync(new(finalInvoice), cancellationToken);
+
+        // ValidationException keeps the InFakt rejection reason visible to the user outside development
+        await EnsureCreatedAsync(
+            response,
+            reason => FinalInvoiceError($"InFakt odrzucił fakturę końcową. Powód: {reason}"),
+            cancellationToken);
+    }
+
+    private static ValidationException FinalInvoiceError(string message) =>
+        new(new Dictionary<string, string[]> { ["advanceInvoiceNumber"] = [message] });
+
+    private async Task EnsureCreatedAsync(
+        InvoiceProcessingResponse response,
+        Func<string, Exception> rejectionException,
+        CancellationToken cancellationToken)
+    {
+        if (IsPending(response.ProcessingCode))
+            response = await WaitForInvoiceProcessingAsync(response.TaskReferenceNumber, cancellationToken);
+
+        switch (response.ProcessingCode)
         {
-            var taskReferenceNumber = !string.IsNullOrWhiteSpace(processingResponse.TaskReferenceNumber)
-                ? processingResponse.TaskReferenceNumber
-                : throw new InvalidOperationException("InFakt nie zwrócił numeru referencyjnego zadania tworzenia faktury.");
+            case InvoiceCreatedCode:
+                return;
 
-            processingResponse = await WaitForInvoiceProcessingAsync(taskReferenceNumber, cancellationToken);
+            case InvoiceCreationFailedCode:
+                throw rejectionException(ExtractErrorDetails(response));
+
+            default:
+                throw new InvalidOperationException(
+                    $"InFakt zwrócił nieznany status: " +
+                    $"{response.ProcessingDescription ?? "brak opisu"} " +
+                    $"(kod: {response.ProcessingCode}).");
         }
-
-        EnsureSuccess(processingResponse);
     }
 
     private async Task<InvoiceProcessingResponse> WaitForInvoiceProcessingAsync(
-        string taskReferenceNumber,
+        string? taskReferenceNumber,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(taskReferenceNumber))
+            throw new InvalidOperationException("InFakt nie zwrócił numeru referencyjnego zadania tworzenia faktury.");
+
         for (var check = 1; check <= MaxStatusChecks; check++)
         {
             var response = await httpClient.GetInvoiceProcessingStatusAsync(
@@ -109,30 +159,6 @@ public class InFaktInvoiceService(IInFaktHttpClient httpClient) : IInvoiceServic
         throw new TimeoutException(
             $"InFakt nie zakończył tworzenia faktury po {MaxStatusChecks} sprawdzeniach. " +
             $"Zadanie: {taskReferenceNumber}.");
-    }
-
-    private static void EnsureSuccess(InvoiceProcessingResponse response)
-    {
-        switch (response.ProcessingCode)
-        {
-            case InvoiceCreatedCode:
-                return;
-
-            case InvoiceCreationFailedCode:
-                throw new InvalidOperationException(
-                    $"InFakt odrzucił fakturę. Powód: {ExtractErrorDetails(response)}");
-
-            case var processingCode when IsPending(processingCode):
-                throw new TimeoutException(
-                    $"InFakt nie zakończył tworzenia faktury po {MaxStatusChecks} próbach. " +
-                    $"Zadanie: {response.TaskReferenceNumber}.");
-
-            default:
-                throw new InvalidOperationException(
-                    $"InFakt zwrócił nieznany status: " +
-                    $"{response.ProcessingDescription ?? "brak opisu"} " +
-                    $"(kod: {response.ProcessingCode}).");
-        }
     }
 
     private static bool IsPending(int processingCode) =>
